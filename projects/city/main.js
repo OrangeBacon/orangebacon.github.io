@@ -7,7 +7,15 @@ function getRandomInt(min, max) {
 function getRandomFloat(min, max) {
     min = Math.min(min, max);
     max = Math.max(min, max);
-    return Math.random() * (max - min + 1) + min;
+    return Math.random() * (max - min) + min;
+}
+
+function lerp(init, end, t) {
+    return init * (1 - t) + end * t;
+}
+
+function easeInOutCubic(x) {
+    return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
 }
 
 class BackgroundLayer {
@@ -146,15 +154,23 @@ void main() {
 
 class BuildingLayer {
     /** @type HTMLCanvasElement */ canvas;
+    /** @type CanvasRenderingContext2D */ctx;
     buildings = [];
     size = "";
 
     constructor(/** @type HTMLCanvasElement */ canvas) {
         this.canvas = canvas;
-        this.rough = rough.canvas(canvas);
+        let ctx = canvas.getContext("2d", {
+            willReadFrequently: false,
+            alpha: true,
+        });
+        if (ctx) {
+            this.ctx = ctx;
+        } else {
+            throw "Canvas 2D unavaliable";
+        }
 
         for (let i = 0; i < 15; i++) {
-            const scale = Math.random() / 2;
             let b = new Building();
 
             this.buildings.push({
@@ -167,23 +183,49 @@ class BuildingLayer {
         this.buildings.sort((a, b) => b.z - a.z);
     }
 
-    frame({ size }) {
-        if (JSON.stringify(size) == this.size) {
-            return;
-        }
-        this.size = JSON.stringify(size);
-
-        this.rough.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    frame({ size, time }) {
+        this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
 
         for (const building of this.buildings) {
+            const scale = (100 - building.z) / 100;
+            const speed = 1 / 50 * scale;
+            building.x -= speed * time.delta / 1000;
+
             building.building.draw(
                 size,
                 size.frame_width * building.x,
                 size.frame_height * building.z / 100,
-                (100 - building.z) / 100,
-                this.rough,
+                scale,
+                this.ctx,
             );
         }
+
+        this.buildings = this.buildings.filter(building => {
+            const x = building.x * size.frame_width;
+            const min_x = -building.building.building_width * 1.5;
+            return x > min_x;
+        });
+
+        while (this.buildings.length < 15) {
+            let b = new Building();
+
+            this.buildings.push({
+                x: Math.random(),
+                z: getRandomFloat(0, 40),
+                building: b,
+            });
+        }
+
+        this.buildings.sort((a, b) => b.z - a.z);
+
+        this.ctx.lineWidth = 5;
+        let left = size.frame_width / 3 * 1 * size.frame_scale;
+        let right = size.frame_width / 3 * 2 * size.frame_scale;
+        this.ctx.moveTo(left, 0);
+        this.ctx.lineTo(left, size.canvas_height);
+        this.ctx.moveTo(right, 0);
+        this.ctx.lineTo(right, size.canvas_height);
+        this.ctx.stroke();
     }
 
     resize({ size }) {
@@ -209,11 +251,14 @@ class Building {
         const window_height = getRandomInt(16, 20);
         const window_width = getRandomInt(22, 28);
 
+        this.building_height = height * floor_height;
+        this.building_width = width * column_width;
+
         let rects = [{
             x: 0,
             y: 0,
-            width: width * column_width,
-            height: height * floor_height,
+            width: this.building_width,
+            height: this.building_height,
         }];
 
         for (let i = 0; i < width; i++) {
@@ -249,23 +294,54 @@ class Building {
         }
 
         for (const rect of rects) {
-            rect.fill = `rgba(${Math.random() * 256}, ${Math.random() * 256}, ${Math.random() * 256}, 1.0)`;
+            rect.fill = { r: Math.random() * 256, g: Math.random() * 256, b: Math.random() * 256 };
             rect.seed = Math.ceil(Math.random() * (2 ** 31));
-            rect.roughness = getRandomFloat(0.5, 1.2);
+            rect.roughness = getRandomFloat(0.5, 1.7);
+            rect.grey = getRandomFloat(10, 50);
         }
 
-        this.rects = rects;
+        this.paths = [];
+        for (const rect of rects) {
+            const r = Building.gen.rectangle(
+                rect.x,
+                this.building_height - (rect.y + rect.height),
+                rect.width,
+                rect.height,
+                { fill: { grey: rect.grey, ...rect.fill }, fillStyle: `solid`, seed: rect.seed, roughness: rect.roughness }
+            );
+            this.paths.push(Building.gen.toPaths(r));
+        }
+        this.paths = this.paths.flat();
+
+        for (const path of this.paths) {
+            path.d = new Path2D(path.d);
+        }
     }
 
     draw(size, x, y, scale, ctx) {
-        for (const rect of this.rects) {
-            ctx.rectangle(
-                rect.x * size.frame_scale * scale + size.horizontal_offset + x * size.frame_scale,
-                size.canvas_height - ((rect.y + rect.height) * size.frame_scale * scale + size.vertical_offset + y * size.frame_scale),
-                rect.width * size.frame_scale * scale,
-                rect.height * size.frame_scale * scale,
-                { fill: rect.fill, fillStyle: `solid`, seed: rect.seed, roughness: rect.roughness }
-            );
+        for (const rect of this.paths) {
+            ctx.save();
+            ctx.translate(x * size.frame_scale,
+                size.vertical_offset + (size.frame_height - y - this.building_height * scale) * size.frame_scale);
+            ctx.scale(size.frame_scale * scale, size.frame_scale * scale);
+
+            if (rect.fill === "none") {
+                ctx.lineWidth = 1;
+                ctx.strokeStyle = "black";
+                ctx.stroke(rect.d);
+            } else {
+                let left = (size.frame_width - x) / size.frame_width;
+                left = easeInOutCubic(left);
+
+                let r = lerp(rect.fill.r, rect.fill.grey, left);
+                let g = lerp(rect.fill.g, rect.fill.grey, left);
+                let b = lerp(rect.fill.b, rect.fill.grey, left);
+
+                ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 1.0)`;
+                ctx.fill(rect.d);
+            }
+
+            ctx.restore();
         }
     }
 }
@@ -288,20 +364,18 @@ class Cityscape {
         canvas_width: 0,
         device_pixel_ratio: 0,
 
-        // size of a 1920*1080 landscape rectangle within the canvas
-        frame_width: 1920,
+        // size of a drawing frame to base the animation around.  The frame will always
+        // have a constant height and expand to consume all possible width.
+        frame_min_width: 1920,
+        frame_width: 0,
         frame_height: 1080,
-        frame_pixel_width: 0,
-        frame_pixel_height: 0,
-        // we don't care about device pixel ratio, just fitting the rectangle
-        // onto the screen somehow, and making it not-blurry, i'm aware this will
-        // likely look awful on small phones, but hopefully high dpi large monitors
-        // work well.
+
+        // The scale factor between the frame dimensions and the canvas pixel dimensions.
         frame_scale: 0,
 
-        // offsets to position that rectangle
+        // offsets to position that rectangle.  There is no horizontal offset due
+        // to the rectangle expanding to fit all horizontal space.
         vertical_offset: 0,
-        horizontal_offset: 0,
     };
 
     // Run a single frame's rendering for all layers
@@ -343,18 +417,17 @@ class Cityscape {
         this.size.canvas_height = height;
         this.size.device_pixel_ratio = dPR;
 
-        let fPW = this.size.canvas_width;
-        let fPH = Math.floor(fPW / this.size.frame_width * this.size.frame_height);
-        if (fPH > this.size.canvas_height) {
-            fPH = this.size.canvas_height;
-            fPW = fPH / this.size.frame_height * this.size.frame_width;
-        }
-        this.size.frame_pixel_height = fPH;
-        this.size.frame_pixel_width = fPW;
-        this.size.frame_scale = this.size.frame_pixel_height / this.size.frame_height;
+        // try to use the full height, calculate the width that gives.
+        this.size.frame_scale = this.size.canvas_height / this.size.frame_height;
+        this.size.frame_width = this.size.frame_scale * this.size.canvas_width;
+        this.size.vertical_offset = 0;
 
-        this.size.vertical_offset = (this.size.canvas_height - this.size.frame_pixel_height) / 2;
-        this.size.horizontal_offset = (this.size.canvas_width - this.size.frame_pixel_width) / 2;
+        // if that width is too low, calculate the reduced height and vertical offset.
+        if (this.size.frame_width < this.size.frame_min_width) {
+            this.size.frame_width = this.size.frame_min_width;
+            this.size.frame_scale = this.size.canvas_width / this.size.frame_width;
+            this.size.vertical_offset = (this.size.canvas_height - this.size.frame_height * this.size.frame_scale) / 2;
+        }
 
         let data = { size: this.size };
         for (const layer of this.layers) {
