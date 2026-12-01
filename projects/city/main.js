@@ -234,8 +234,213 @@ class BuildingLayer {
     }
 }
 
+// Based on rough.js, https://github.com/rough-stuff/rough, using MIT license.
+// This is cut down significantly to only include the bits I need for this
+// animation.  Some areas are modified to fit the look I want better (to do with
+// length dependent scaling factors)
+class RoughGen {
+    defaultOptions = {
+        maxRandomnessOffset: 2,
+        lengthScale: 0.3,
+        roughness: 1,
+        bowing: 0.9,
+        stroke: 'black',
+    };
+
+    rectangle(x, y, width, height, options) {
+        const o = { ...this.defaultOptions, ...options };
+        const paths = [];
+        const outline = this.render_rectangle(x, y, width, height, o);
+        if (o.fill) {
+            const points = [[x, y], [x + width, y], [x + width, y + height], [x, y + height]];
+            paths.push(this.solidFillPolygon(points, o));
+
+        }
+        if (o.stroke) {
+            paths.push(outline);
+        }
+        return { shape: "rectangle", sets: paths, options: o };
+    }
+
+    render_rectangle(x, y, width, height, o) {
+        const points = [
+            [x, y],
+            [x + width, y],
+            [x + width, y + height],
+            [x, y + height],
+        ];
+        return this.polygon(points, o);
+    }
+
+    polygon(points, o) {
+        return this.linearPath(points, true, o);
+    }
+
+    linearPath(points, close, o) {
+        const len = (points || []).length;
+        if (len > 2) {
+            const ops = [];
+            for (let i = 0; i < (len - 1); i++) {
+                ops.push(...this._doubleLine(points[i][0], points[i][1], points[i + 1][0], points[i + 1][1], o));
+            }
+            if (close) {
+                ops.push(...this._doubleLine(points[len - 1][0], points[len - 1][1], points[0][0], points[0][1], o));
+            }
+            return { type: 'path', ops };
+        } else if (len === 2) {
+            return this.line(points[0][0], points[0][1], points[1][0], points[1][1], o);
+        }
+        return { type: 'path', ops: [] };
+    }
+
+    line(x1, y1, x2, y2, o) {
+        return { type: 'path', ops: this._doubleLine(x1, y1, x2, y2, o) };
+    }
+
+    _doubleLine(x1, y1, x2, y2, o) {
+        const o1 = this._line(x1, y1, x2, y2, o, false);
+        const o2 = this._line(x1, y1, x2, y2, o, true);
+        return o1.concat(o2);
+    }
+
+    _line(x1, y1, x2, y2, o, overlay) {
+        const lengthSq = Math.pow((x1 - x2), 2) + Math.pow((y1 - y2), 2);
+        const length = Math.sqrt(lengthSq) * o.lengthScale;
+        let roughnessGain = 1;
+        if (length < 200) {
+            roughnessGain = 1;
+        } else if (length > 500) {
+            roughnessGain = 0.4;
+        } else {
+            roughnessGain = (-0.0016668) * length + 1.233334;
+        }
+
+        let offset = (o.maxRandomnessOffset / o.lengthScale) || 0;
+        if ((offset * offset * 100) > lengthSq) {
+            offset = length / 10;
+        }
+
+        const halfOffset = offset / 2;
+        const divergePoint = 0.2 + this.random() * 0.2;
+        let midDispX = o.bowing * (o.maxRandomnessOffset / o.lengthScale) * (y2 - y1) / 200;
+        let midDispY = o.bowing * (o.maxRandomnessOffset / o.lengthScale) * (x1 - x2) / 200;
+        midDispX = this._offsetOpt(midDispX, o, roughnessGain);
+        midDispY = this._offsetOpt(midDispY, o, roughnessGain);
+        const ops = [];
+        const randomHalf = () => this._offsetOpt(halfOffset, o, roughnessGain);
+        const randomFull = () => this._offsetOpt(offset, o, roughnessGain);
+        const random = overlay ? randomHalf : randomFull;
+
+        ops.push({
+            op: 'move', data: [
+                x1 + random(),
+                y1 + random(),
+            ],
+        });
+        ops.push({
+            op: 'bcurveTo',
+            data: [
+                midDispX + x1 + (x2 - x1) * divergePoint + random(),
+                midDispY + y1 + (y2 - y1) * divergePoint + random(),
+                midDispX + x1 + 2 * (x2 - x1) * divergePoint + random(),
+                midDispY + y1 + 2 * (y2 - y1) * divergePoint + random(),
+                x2 + random(),
+                y2 + random(),
+            ],
+        });
+
+        return ops;
+    }
+
+    random() {
+        return Math.random();
+    }
+
+    _offset(min, max, ops, roughnessGain = 1) {
+        return ops.roughness * roughnessGain * ((this.random() * (max - min)) + min);
+    }
+
+    _offsetOpt(x, ops, roughnessGain = 1) {
+        return this._offset(-x, x, ops, roughnessGain);
+    }
+
+    solidFillPolygon(points, o) {
+        const len = points.length;
+
+        if (len < 2) {
+            return [];
+        }
+
+        const ops = [];
+        const offset = (o.maxRandomnessOffset / o.lengthScale) || 0;
+
+        ops.push({
+            op: 'move', data: [
+                points[0][0] + this._offsetOpt(offset, o),
+                points[0][1] + this._offsetOpt(offset, o)
+            ]
+        });
+        for (let i = 1; i < len; i++) {
+            ops.push({
+                op: 'lineTo', data: [
+                    points[i][0] + this._offsetOpt(offset, o),
+                    points[i][1] + this._offsetOpt(offset, o)]
+            });
+        }
+
+
+        return { type: 'fillPath', ops };
+    }
+
+    toPaths(drawable) {
+        const sets = drawable.sets || [];
+        const o = drawable.options || this.defaultOptions;
+        const paths = [];
+        for (const drawing of sets) {
+            let path = null;
+            switch (drawing.type) {
+                case 'path':
+                    path = {
+                        d: this.opsToPath(drawing),
+                        stroke: o.stroke,
+                    };
+                    break;
+                case 'fillPath':
+                    path = {
+                        d: this.opsToPath(drawing),
+                        fill: o.fill,
+                    };
+                    break;
+            }
+            if (path) {
+                paths.push(path);
+            }
+        }
+        return paths;
+    }
+
+    opsToPath(drawing) {
+        let path = '';
+        for (const item of drawing.ops) {
+            const data = item.data;
+            switch (item.op) {
+                case 'move':
+                    path += `M${data[0]} ${data[1]} `;
+                    break;
+                case 'bcurveTo':
+                    path += `C${data[0]} ${data[1]}, ${data[2]} ${data[3]}, ${data[4]} ${data[5]} `;
+                    break;
+                case 'lineTo':
+                    path += `L${data[0]} ${data[1]} `;
+                    break;
+            }
+        }
+        return path.trim();
+    }
+}
+
 class Building {
-    static gen = rough.generator();
+    static gen = new RoughGen();
 
     constructor() {
         const height = getRandomInt(2, 10);
@@ -296,7 +501,7 @@ class Building {
         for (const rect of rects) {
             rect.fill = { r: Math.random() * 256, g: Math.random() * 256, b: Math.random() * 256 };
             rect.seed = Math.ceil(Math.random() * (2 ** 31));
-            rect.roughness = getRandomFloat(0.5, 1.7);
+            rect.roughness = getRandomFloat(0.5, 1.5);
             rect.grey = getRandomFloat(10, 50);
         }
 
@@ -325,8 +530,8 @@ class Building {
                 size.vertical_offset + (size.frame_height - y - this.building_height * scale) * size.frame_scale);
             ctx.scale(size.frame_scale * scale, size.frame_scale * scale);
 
-            if (rect.fill === "none") {
-                ctx.lineWidth = 1;
+            if (!rect.fill) {
+                ctx.lineWidth = 1 / (size.frame_scale * scale);
                 ctx.strokeStyle = "black";
                 ctx.stroke(rect.d);
             } else {
