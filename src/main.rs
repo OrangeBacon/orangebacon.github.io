@@ -13,6 +13,7 @@ use std::{
     error::Error,
     fs::{self, DirEntry},
     path::Component,
+    process::{Child, Command, Stdio},
     time::Instant,
 };
 
@@ -31,6 +32,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     // create the new output directory, if already exists ignore the error
     _ = fs::create_dir(OUTPUT_DIR);
 
+    let cmd = Command::new("make").stdout(Stdio::null()).spawn().unwrap();
+    let cmd = DropWait { cmd };
+
     let mut entries = SiteEntries::new();
     entries.handler(TemplateHandler);
     entries.handler(OutputTemplate);
@@ -42,6 +46,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     entries.process()?;
+
+    drop(cmd);
 
     println!(
         "Processed {} entries in {:?}",
@@ -74,6 +80,7 @@ fn file_filter(entry: &DirEntry) -> bool {
         ".vscode",       // visual studio code metadata
         "target",        // rust build files
         "src",           // source code to the generator
+        "images",        // images are handled by the makefile
     ]
     .contains(&name.as_ref())
 }
@@ -106,11 +113,23 @@ fn remove_old() -> Result<(), Box<dyn Error>> {
         let item = item?;
         let path = item.path();
         if path.is_dir() {
-            fs::remove_dir_all(path)?;
+            if !path.ends_with("images") && !path.ends_with(".git") {
+                fs::remove_dir_all(path)?;
+            }
         } else if !path.ends_with(".git") {
             fs::remove_file(path)?;
         }
     }
 
     Ok(())
+}
+
+struct DropWait {
+    cmd: Child,
+}
+
+impl Drop for DropWait {
+    fn drop(&mut self) {
+        self.cmd.wait().unwrap();
+    }
 }
