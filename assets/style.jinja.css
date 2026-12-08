@@ -355,3 +355,11 @@ svg {
         fill: var(--text-colour) !important
     }
 }
+
+figure {
+    margin: 0;
+}
+
+figcaption {
+    text-align: center;
+}

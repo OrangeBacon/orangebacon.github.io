@@ -100,6 +100,18 @@ struct HtmlWriter<I> {
 
     /// Contents of the current code block
     code_block: String,
+
+    /// Used to store alt text for figures
+    figure_title_raw: Option<RawFigTitle>,
+
+    figure_count: usize,
+}
+
+struct RawFigTitle {
+    current: String,
+    prev: Option<Box<RawFigTitle>>,
+    url: String,
+    title: String,
 }
 
 impl<'a, I> HtmlWriter<I>
@@ -119,6 +131,8 @@ where
             footnote_defs: HashMap::new(),
             in_syntax: None,
             code_block: String::new(),
+            figure_title_raw: None,
+            figure_count: 0,
         }
     }
 
@@ -152,6 +166,9 @@ where
                         if self.in_intro {
                             self.introduction.push_str(&text);
                         }
+                        if let Some(title) = &mut self.figure_title_raw {
+                            title.current.push_str(&text);
+                        }
                         escape_html_body_text(&mut self.output, &text)?;
                         self.end_newline = text.ends_with('\n');
                     }
@@ -160,14 +177,23 @@ where
                     self.write("<code>")?;
                     escape_html_body_text(&mut self.output, &text)?;
                     self.write("</code>")?;
+                    if let Some(title) = &mut self.figure_title_raw {
+                        escape_html(&mut title.current, &text)?;
+                    }
                 }
                 Event::SoftBreak => {
                     self.in_intro = false;
                     self.write("\n")?;
+                    if let Some(title) = &mut self.figure_title_raw {
+                        title.current.push(' ');
+                    }
                 }
                 Event::HardBreak => {
                     self.in_intro = false;
                     self.write("<br />\n")?;
+                    if let Some(title) = &mut self.figure_title_raw {
+                        title.current.push(' ');
+                    }
                 }
                 Event::FootnoteReference(name) => {
                     let len = self.footnote_links.len() + 1;
@@ -179,10 +205,17 @@ where
                     let number = *self.footnote_links.entry(name.to_string()).or_insert(len);
                     write!(&mut self.output, "<sup>[{}]</sup>", number)?;
                     self.write("</a>")?;
+
+                    if let Some(title) = &mut self.figure_title_raw {
+                        title.current.push_str(&format!("[{}]", number));
+                    }
                 }
                 Event::InlineHtml(html) | Event::Html(html) => {
                     // Assume I haven't tried to XSS myself
                     self.write(&html)?;
+                    if let Some(title) = &mut self.figure_title_raw {
+                        escape_html(&mut title.current, &html)?;
+                    }
                 }
                 ev => todo!("Impl {ev:?}"),
             }
@@ -317,6 +350,19 @@ where
             }
             Tag::BlockQuote(_) => self.write("<blockquote>"),
             Tag::HtmlBlock => Ok(()),
+            Tag::Image {
+                dest_url, title, ..
+            } => {
+                let new = RawFigTitle {
+                    current: String::new(),
+                    prev: self.figure_title_raw.take().map(Box::new),
+                    url: dest_url.into_string(),
+                    title: title.into_string(),
+                };
+                self.output.push("Image".to_string());
+                self.figure_title_raw = Some(new);
+                Ok(())
+            }
             tag => todo!("impl {tag:?}"),
         }
     }
@@ -355,6 +401,51 @@ where
             TagEnd::CodeBlock => self.highlighted_code(),
             TagEnd::BlockQuote(_) => self.write("</blockquote>"),
             TagEnd::HtmlBlock => Ok(()),
+            TagEnd::Image => {
+                self.figure_count += 1;
+                let title = self.figure_title_raw.take().unwrap();
+                self.figure_title_raw = title.prev.map(|t| *t);
+                let (_, caption) = self.output.pop();
+                let alt = title.current;
+
+                let alt_formats = ["avif", "jxl", "webp"];
+
+                self.write("<figure>")?;
+                self.write("<picture>")?;
+
+                let base_url = title.url.strip_suffix("jpg").unwrap_or(&title.url);
+                for ty in alt_formats {
+                    self.write(&format!(
+                        "<source srcset=\"{base_url}{ty}\" type=\"image/{ty}\"/>"
+                    ))?;
+                }
+
+                self.write("<img src=\"")?;
+                escape_href(&mut self.output, &title.url)?;
+                self.write("\"")?;
+                if !alt.is_empty() {
+                    self.write(" alt=\"")?;
+                    escape_html(&mut self.output, &alt)?;
+                    self.write("\"")?;
+                }
+                if !title.title.is_empty() {
+                    self.write(" title=\"")?;
+                    escape_html(&mut self.output, &title.title)?;
+                    self.write("\"")?;
+                }
+                self.write("/>")?;
+                self.write("</picture>")?;
+                self.write("<figcaption>")?;
+                self.write(&format!("Figure {}", self.figure_count))?;
+                if !caption.is_empty() {
+                    self.write(": ")?;
+                    self.write(&caption)?;
+                }
+                self.write("</figcaption>")?;
+                self.write("</figure>")?;
+
+                Ok(())
+            }
             tag => todo!("impl {tag:?}"),
         }
     }
