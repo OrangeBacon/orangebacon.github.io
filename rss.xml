@@ -9,10 +9,17 @@
     <copyright>Ella's Writing &#169; 2026 by Ella is licensed under CC BY-SA-NC 4.0</copyright>
     <docs>https://www.rssboard.org/rss-specification</docs>
     <language>en-GB</language>
-    <lastBuildDate>Tue, 01 Dec 2026 00:00:00 GMT</lastBuildDate>
+    <lastBuildDate>Tue, 08 Dec 2026 00:00:00 GMT</lastBuildDate>
     <dc:creator>Ella Moreton</dc:creator>
     <atom:link href="https://orangebacon.github.io/rss.xml" rel="self" type="application/rss+xml" />
 
+    <item>
+      <description>The sky at night really is beautiful, isn&#x27;t it?</description>
+      <link>https://orangebacon.github.io/posts/2026-12-08-night-sky</link>
+      <guid isPermaLink="true">https://orangebacon.github.io/posts/2026-12-08-night-sky</guid>
+      <pubDate>Tue, 08 Dec 2026 00:00:00 GMT</pubDate>
+      <title>The Sky at Night</title>
+    </item>
     <item>
       <description>This month, I&#x27;ve seen a few people answer 20 questions from Z1NZ0L1N, about the area around you, to learn more about where you live.  I thought I&#x27;d give them a go myself!</description>
       <link>https://orangebacon.github.io/posts/2026-12-01-where-i-am</link>
