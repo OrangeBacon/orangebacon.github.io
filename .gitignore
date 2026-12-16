@@ -3,3 +3,4 @@
 /.vscode
 /docs
 *.jpg_original*
+/node_modules

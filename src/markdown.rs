@@ -2,7 +2,10 @@ use std::{
     collections::HashMap,
     error::Error,
     fmt::Write,
+    io::Write as _,
     path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
 };
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
@@ -28,6 +31,7 @@ impl FileHandler for MarkdownHandler {
         options.insert(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
         options.insert(Options::ENABLE_FOOTNOTES);
         options.insert(Options::ENABLE_STRIKETHROUGH);
+        options.insert(Options::ENABLE_MATH);
         let parser = Parser::new_ext(&content, options);
 
         let mut html = HtmlWriter::new(parser);
@@ -216,6 +220,12 @@ where
                     if let Some(title) = &mut self.figure_title_raw {
                         escape_html(&mut title.current, &html)?;
                     }
+                }
+                Event::DisplayMath(data) => {
+                    self.math(&data, true)?;
+                }
+                Event::InlineMath(data) => {
+                    self.math(&data, false)?;
                 }
                 ev => todo!("Impl {ev:?}"),
             }
@@ -472,6 +482,38 @@ where
         )?;
 
         self.write(&dia)
+    }
+
+    fn math(&mut self, data: &str, display: bool) -> Result<(), Box<dyn Error>> {
+        let mut command = Command::new("npx");
+
+        command
+            .arg("katex")
+            .arg("--trust")
+            .arg("--no-throw-on-error");
+        if display {
+            command.arg("--display-mode");
+        }
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+
+        let mut stdin = child.stdin.take().unwrap();
+        let res = thread::scope(|s| {
+            s.spawn(|| {
+                stdin.write_all(data.as_bytes()).unwrap();
+                drop(stdin);
+            });
+            child.wait_with_output()
+        })?;
+        self.write(&String::from_utf8(res.stdout)?)?;
+
+        if !self.metadata.contains("math: true") {
+            self.metadata.push_str("\nmath: true");
+        }
+
+        Ok(())
     }
 }
 

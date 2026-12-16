@@ -363,3 +363,7 @@ figure {
 figcaption {
     text-align: center;
 }
+
+.katex-display * {
+    width: auto;
+}

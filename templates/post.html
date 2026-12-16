@@ -2,7 +2,10 @@
 
 {% block head %}
 <meta name="description" content="{{ intro }}" />
-<link rel="stylesheet" href="/assets/style.css">
+<link rel="stylesheet" href="/assets/style.css">{% if math == "true" %}
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css"
+    integrity="sha384-WwGtaC6ywCHxA5cstpj/3+xIZvTez8dq2IcBQaXRkenHZ7FVVq1ZROtURwfbtTlG" crossorigin="anonymous">
+{% endif %}
 {% endblock %}
 
 {% block title %}{{title}}{% endblock %}

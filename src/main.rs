@@ -81,6 +81,7 @@ fn file_filter(entry: &DirEntry) -> bool {
         "target",        // rust build files
         "src",           // source code to the generator
         "images",        // images are handled by the makefile
+        "node_modules",
     ]
     .contains(&name.as_ref())
 }
